@@ -245,11 +245,11 @@ export function Account({ account, request, onPasswordChanged }: {
       <h3 className="font-semibold">Change password</h3>
       <label className="block">Current password<input type="password" autoComplete="current-password" required
         value={current} onChange={event => setCurrent(event.target.value)} /></label>
-      <label className="block">New password<input type="password" autoComplete="new-password" required minLength={12} maxLength={72}
+      <label className="block">New password<input type="password" autoComplete="new-password" required minLength={8} maxLength={72}
         value={password} onChange={event => setPassword(event.target.value)} /></label>
-      <label className="block">Confirm new password<input type="password" autoComplete="new-password" required minLength={12} maxLength={72}
+      <label className="block">Confirm new password<input type="password" autoComplete="new-password" required minLength={8} maxLength={72}
         value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>
-      <p className="text-sm text-gray-600">Use at least 12 characters. Changing your password signs you out on all devices.</p>
+      <p className="text-sm text-gray-600">Use at least 8 characters. Changing your password signs you out on all devices.</p>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       <button className="btn" disabled={saving}>{saving ? "Updating…" : "Update password"}</button>
     </form>
