@@ -1,6 +1,14 @@
 const backend = process.env.NEXA_API_ORIGIN;
 
 export default {
+  async redirects() {
+    return ["/login", "/sign-in"].map(source => ({
+      source,
+      destination: "/",
+      permanent: false,
+    }));
+  },
+
   async rewrites() {
     if (!backend) return [];
 
