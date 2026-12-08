@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { CHANNELS, SECTIONS, Workspace, type Section } from "./workspace";
+import { Account, CHANNELS, SECTIONS, Workspace, type Section } from "./workspace";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
@@ -46,9 +46,10 @@ export default function Home() {
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("admin@example.com");
   const [password, setPassword] = useState("");
-  const [account, setAccount] = useState<{name: string; role: string} | null>(null);
+  const [account, setAccount] = useState<{name: string; email: string; role: string} | null>(null);
   const [section, setSection] = useState<Section>("inbox");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
   const [channel, setChannel] = useState("webchat");
   const [customerId, setCustomerId] = useState("");
@@ -90,8 +91,9 @@ export default function Home() {
     event.preventDefault();
     await run(async () => {
       const res = await request<{ access_token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
-      const profile = await request<{name: string; role: string}>("/auth/me", undefined, res.access_token);
+      const profile = await request<{name: string; email: string; role: string}>("/auth/me", undefined, res.access_token);
       setAccount(profile);
+      setNotice("");
       setPassword("");
       setToken(res.access_token);
     });
@@ -195,6 +197,7 @@ export default function Home() {
           <label htmlFor="login-password" className="text-sm font-semibold">Password</label>
           <input id="login-password" autoComplete="current-password" required className="mb-4 mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} />
           <button className="btn w-full" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</button>
+          {notice && <p className="text-green-800 mt-3" role="status">{notice}</p>}
           {error && <p className="text-red-700 mt-3" role="alert">{error}</p>}
         </form>
       </main>
@@ -220,7 +223,10 @@ export default function Home() {
             onClick={() => { setSection(item); setError(""); }}>{SECTIONS[item]}</button>)}
       </nav>
       {error && <p className="text-red-700 mb-3" role="alert">{error}</p>}
-      {section !== "inbox" ? <Workspace key={section} section={section} request={request}
+      {section === "account" ? <Account account={account} request={request} onPasswordChanged={() => {
+        signOut();
+        setNotice("Password updated. Sign in with your new password.");
+      }} /> : section !== "inbox" ? <Workspace key={section} section={section} request={request}
         isAdmin={account?.role === "admin"} openConversation={id => void run(() => loadDetail(id))} /> :
       <section className="grid grid-cols-1 xl:grid-cols-[250px_1fr_360px] gap-4">
         <aside className="card">

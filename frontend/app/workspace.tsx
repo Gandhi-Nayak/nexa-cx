@@ -17,6 +17,7 @@ export const SECTIONS = {
   knowledge: "Knowledge base",
   analytics: "Analytics",
   audit: "Audit log",
+  account: "Account",
 };
 
 export type Section = keyof typeof SECTIONS;
@@ -143,7 +144,7 @@ function Distribution({ title, counts }: { title: string; counts: Record<string,
 }
 
 export function Workspace({ section, request, isAdmin, openConversation }: {
-  section: Exclude<Section, "inbox">; request: Request; isAdmin: boolean; openConversation: (id: number) => void;
+  section: Exclude<Section, "inbox" | "account">; request: Request; isAdmin: boolean; openConversation: (id: number) => void;
 }) {
   const [data, setData] = useState<unknown>(null);
   const [loadError, setLoadError] = useState("");
@@ -198,4 +199,59 @@ export function Workspace({ section, request, isAdmin, openConversation }: {
     <h2 className="text-xl font-bold">{SECTIONS[section]}</h2>
     <button className="btn secondary" onClick={() => setVersion(value => value + 1)}>Refresh</button>
   </div>{actionError && <p className="text-red-700" role="alert">{actionError}</p>}{content}</section>;
+}
+
+
+export function Account({ account, request, onPasswordChanged }: {
+  account: { name: string; email: string; role: string } | null;
+  request: Request;
+  onPasswordChanged: () => void;
+}) {
+  const [current, setCurrent] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (password !== confirmation) {
+      setError("The new passwords don’t match.");
+      return;
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      setError("The new password is too long. Use at most 72 bytes.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await request("/auth/password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: current, new_password: password }),
+      });
+      onPasswordChanged();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="card max-w-xl">
+    <h2 className="text-xl font-bold mb-1">Account</h2>
+    {account && <p className="text-sm text-gray-600 mb-5">{account.name} · {account.email}</p>}
+    <form onSubmit={save} className="space-y-3">
+      <h3 className="font-semibold">Change password</h3>
+      <label className="block">Current password<input type="password" autoComplete="current-password" required
+        value={current} onChange={event => setCurrent(event.target.value)} /></label>
+      <label className="block">New password<input type="password" autoComplete="new-password" required minLength={12} maxLength={72}
+        value={password} onChange={event => setPassword(event.target.value)} /></label>
+      <label className="block">Confirm new password<input type="password" autoComplete="new-password" required minLength={12} maxLength={72}
+        value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>
+      <p className="text-sm text-gray-600">Use at least 12 characters. Changing your password signs you out on all devices.</p>
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      <button className="btn" disabled={saving}>{saving ? "Updating…" : "Update password"}</button>
+    </form>
+  </section>;
 }
