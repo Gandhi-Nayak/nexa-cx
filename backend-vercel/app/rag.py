@@ -1,7 +1,7 @@
 import re
 
 
-POLICIES = {'refund-policy': 'Refunds are eligible when the transaction is successfully captured and the order meets the return policy. High-risk or exception refunds require human approval.', 'delivery-policy': 'Standard delivery SLA is business-defined. If a shipment breaches the configured SLA, agents may escalate to logistics. Compensation requires policy approval.', 'payment-policy': 'Payment status must be verified against the payment gateway before confirming success, failure, or refund status.', 'technical-policy': 'Technical issues should use the approved troubleshooting procedure. Escalate unresolved or high-impact incidents.'}
+from .policies import POLICIES
 
 
 def search_knowledge(query: str, k: int = 3) -> list[dict]:

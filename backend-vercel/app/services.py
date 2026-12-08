@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
-from .models import Customer, Conversation, Message, AIInsight, Ticket, AuditEvent
+from .models import Customer, Conversation, Message, AIInsight, Ticket, AuditEvent, KnowledgeArticle
 from .ai import classify_intent, classify_sentiment, urgency_score, redact_pii, next_best_action, generate_response
 from .rag import search_knowledge
+from .policies import match_articles
 
 
 def get_or_create_customer(db: Session, tenant_id: int, external_id: str, name: str, email: str | None, phone: str | None):
@@ -49,6 +51,8 @@ async def process_message(db: Session, tenant_id: int, data: dict):
         db.add(conversation)
         db.flush()
 
+    conversation.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
     message = Message(
         tenant_id=tenant_id,
         conversation_id=conversation.id,
@@ -61,7 +65,7 @@ async def process_message(db: Session, tenant_id: int, data: dict):
 
     repeat_contacts = db.scalar(
         select(func.count(Message.id))
-        .where(Message.tenant_id == tenant_id, Message.conversation_id == conversation.id)
+        .where(Message.tenant_id == tenant_id, Message.conversation_id == conversation.id, Message.sender_type == "customer")
     ) or 1
 
     intent = classify_intent(data["text"])
@@ -69,7 +73,10 @@ async def process_message(db: Session, tenant_id: int, data: dict):
     urgency = urgency_score(data["text"], sentiment, customer.lifetime_value, max(0, repeat_contacts - 1))
     confidence = 0.96 if intent != "general_support" else 0.72
 
-    sources = search_knowledge(data["text"])
+    articles = db.scalars(select(KnowledgeArticle).where(KnowledgeArticle.tenant_id == tenant_id))
+    sources = match_articles(data["text"], articles)
+    if len(sources) < 3:
+        sources += search_knowledge(data["text"], 3 - len(sources))
     source_summary = [{"id": s["id"], "metadata": s["metadata"]} for s in sources]
     action = next_best_action(intent, urgency, sentiment, confidence)
     customer.churn_risk = min(100, round((urgency * 0.5) + (20 if sentiment == "negative" else 0), 2))
@@ -89,7 +96,7 @@ async def process_message(db: Session, tenant_id: int, data: dict):
     db.add(insight)
 
     response_text = await generate_response(
-        customer.name, data["text"], intent, sentiment, source_summary
+        customer.name, data["text"], intent, sentiment, sources
     )
 
     db.add(Message(

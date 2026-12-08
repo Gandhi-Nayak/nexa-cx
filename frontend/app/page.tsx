@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CHANNELS, SECTIONS, Workspace, type Section } from "./workspace";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
@@ -45,79 +46,157 @@ export default function Home() {
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("admin@example.com");
   const [password, setPassword] = useState("");
-  const [loggedIn, setLoggedIn] = useState(false);
+  const [account, setAccount] = useState<{name: string; role: string} | null>(null);
+  const [section, setSection] = useState<Section>("inbox");
+  const [error, setError] = useState("");
+  const [channelFilter, setChannelFilter] = useState("");
+  const [channel, setChannel] = useState("webchat");
+  const [customerId, setCustomerId] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [subject, setSubject] = useState("");
+  const [note, setNote] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selected, setSelected] = useState<Detail | null>(null);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function login() {
-    const res = await fetch(`${API}/api/auth/login`, {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({email, password})
+  const request = useCallback(async <T,>(path: string, options?: RequestInit, auth = token): Promise<T> => {
+    const res = await fetch(`${API}/api${path}`, {
+      ...options,
+      headers: {
+        ...(options?.body ? { "Content-Type": "application/json" } : {}),
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      },
     });
-    if (!res.ok) return alert("Login failed");
-    const data = await res.json();
-    setToken(data.access_token);
-    setLoggedIn(true);
+    if (res.status === 401 && auth && auth === token) setToken("");
+    if (!res.ok) {
+      const failure = await res.json().catch(() => null);
+      throw new Error(typeof failure?.detail === "string" ? failure.detail : res.status === 422 ? "Check the submitted fields." : `Request failed (${res.status}).`);
+    }
+    return res.json();
+  }, [token]);
+
+  async function run(action: () => Promise<void>) {
+    setLoading(true);
+    setError("");
+    try { await action(); }
+    catch (failure) { setError((failure as Error).message); }
+    finally { setLoading(false); }
   }
 
-  async function loadConversations() {
-    const res = await fetch(`${API}/api/conversations`, {
-      headers: { Authorization: `Bearer ${token}` }
+  async function login(event: FormEvent) {
+    event.preventDefault();
+    await run(async () => {
+      const res = await request<{ access_token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+      const profile = await request<{name: string; role: string}>("/auth/me", undefined, res.access_token);
+      setAccount(profile);
+      setPassword("");
+      setToken(res.access_token);
     });
-    if (res.ok) setConversations(await res.json());
+  }
+
+  function signOut() {
+    setToken("");
+    setAccount(null);
+    setSelected(null);
+    setConversations([]);
+    setSection("inbox");
+    startNew();
+    setChannelFilter("");
+    setError("");
+  }
+
+  function startNew() {
+    setSelected(null);
+    setCustomerId("");
+    setCustomerName("");
+    setCustomerEmail("");
+    setCustomerPhone("");
+    setSubject("");
+    setMessage("");
+    setNote("");
+    setChannel("webchat");
   }
 
   async function loadDetail(id: number) {
-    const res = await fetch(`${API}/api/conversations/${id}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (res.ok) setSelected(await res.json());
+    const data = await request<Detail>(`/conversations/${id}`);
+    setSelected(data);
+    setNote("");
+    setCustomerId(data.customer.external_id);
+    setCustomerName(data.customer.name);
+    setCustomerEmail(data.customer.email ?? "");
+    setCustomerPhone(data.customer.phone ?? "");
+    setChannel(data.conversation.channel);
+    setSubject(data.conversation.subject ?? "");
+    setSection("inbox");
   }
 
   useEffect(() => {
-    if (loggedIn) loadConversations();
-  }, [loggedIn]);
+    if (!token) return;
+    let active = true;
+    void request<Conversation[]>("/conversations").then(rows => { if (active) setConversations(rows); })
+      .catch(failure => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [request, token]);
 
-  async function sendMessage() {
-    if (!message.trim()) return;
-    setLoading(true);
-    const res = await fetch(`${API}/api/messages`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        customer_external_id: "CUST-10293",
-        customer_name: "Rahul Sharma",
-        customer_email: "rahul@example.com",
-        channel: "webchat",
-        text: message
-      })
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!message.trim() || !customerId.trim() || !customerName.trim()) return;
+    await run(async () => {
+      const data = await request<{ conversation_id: number }>("/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          customer_external_id: customerId.trim(),
+          customer_name: customerName.trim(),
+          customer_email: customerEmail.trim() || null,
+          customer_phone: customerPhone.trim() || null,
+          channel,
+          subject: subject.trim() || null,
+          text: message.trim(),
+        }),
+      });
+      setMessage("");
+      setConversations(await request<Conversation[]>("/conversations"));
+      await loadDetail(data.conversation_id);
     });
-    setLoading(false);
-    if (!res.ok) return alert("Message failed");
-    const data = await res.json();
-    setMessage("");
-    await loadConversations();
-    await loadDetail(data.conversation_id);
   }
 
-  if (!loggedIn) {
+  async function changeStatus() {
+    if (!selected) return;
+    const { id, status } = selected.conversation;
+    await run(async () => {
+      await request(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify({ status: status === "closed" ? "open" : "closed" }) });
+      setConversations(await request<Conversation[]>("/conversations"));
+      await loadDetail(id);
+    });
+  }
+
+  async function saveNote(event: FormEvent) {
+    event.preventDefault();
+    if (!selected || !note.trim()) return;
+    const id = selected.conversation.id;
+    await run(async () => {
+      await request(`/conversations/${id}/notes`, { method: "POST", body: JSON.stringify({ text: note.trim() }) });
+      await loadDetail(id);
+      setConversations(await request<Conversation[]>("/conversations"));
+    });
+  }
+
+  if (!token) {
     return (
       <main className="min-h-screen flex items-center justify-center p-6">
-        <div className="card w-full max-w-md">
+        <form className="card w-full max-w-md" onSubmit={login}>
           <h1 className="text-3xl font-bold mb-2">NEXA CX</h1>
           <p className="text-gray-500 mb-6">AI Customer Experience Operating System</p>
-          <label className="text-sm font-semibold">Email</label>
-          <input className="mb-3 mt-1" value={email} onChange={e => setEmail(e.target.value)} />
-          <label className="text-sm font-semibold">Password</label>
-          <input className="mb-4 mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} />
-          <button className="btn w-full" onClick={login}>Sign in</button>
-        </div>
+          <label htmlFor="login-email" className="text-sm font-semibold">Email</label>
+          <input id="login-email" type="email" autoComplete="username" required className="mb-3 mt-1" value={email} onChange={e => setEmail(e.target.value)} />
+          <label htmlFor="login-password" className="text-sm font-semibold">Password</label>
+          <input id="login-password" autoComplete="current-password" required className="mb-4 mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} />
+          <button className="btn w-full" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</button>
+          {error && <p className="text-red-700 mt-3" role="alert">{error}</p>}
+        </form>
       </main>
     );
   }
@@ -129,24 +208,40 @@ export default function Home() {
           <h1 className="text-2xl font-bold">NEXA CX</h1>
           <p className="text-sm text-gray-500">Unified AI customer journey workspace</p>
         </div>
-        <span className="badge">Agent: Priya</span>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="badge">{account?.name}</span>
+          <button className="btn secondary" onClick={signOut} disabled={loading}>Sign out</button>
+        </div>
       </header>
 
+      <nav aria-label="Workspace" className="flex flex-wrap gap-2 mb-4">
+        {(Object.keys(SECTIONS) as Section[]).filter(item => item !== "audit" || account?.role === "admin").map(item =>
+          <button key={item} className={`btn ${section === item ? "" : "secondary"}`} aria-pressed={section === item}
+            onClick={() => { setSection(item); setError(""); }}>{SECTIONS[item]}</button>)}
+      </nav>
+      {error && <p className="text-red-700 mb-3" role="alert">{error}</p>}
+      {section !== "inbox" ? <Workspace key={section} section={section} request={request}
+        isAdmin={account?.role === "admin"} openConversation={id => void run(() => loadDetail(id))} /> :
       <section className="grid grid-cols-1 xl:grid-cols-[250px_1fr_360px] gap-4">
         <aside className="card">
           <h2 className="font-bold mb-4">Conversations</h2>
+          <button className="btn w-full mb-3" onClick={startNew} disabled={loading}>New conversation</button>
+          <select className="w-full mb-3" aria-label="Filter by channel" value={channelFilter} onChange={event => setChannelFilter(event.target.value)}>
+            <option value="">All channels</option>
+            {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
           <div className="space-y-2">
-            {conversations.map(c => (
+            {conversations.filter(c => !channelFilter || c.channel === channelFilter).map(c => (
               <button
                 key={c.id}
-                onClick={() => loadDetail(c.id)}
+                onClick={() => void run(() => loadDetail(c.id))} disabled={loading}
                 className="w-full text-left p-3 rounded-lg border hover:bg-gray-50"
               >
-                <div className="font-semibold">#{c.id} · {c.channel}</div>
+                <div className="font-semibold">#{c.id} · {CHANNELS[c.channel as keyof typeof CHANNELS] ?? c.channel} · {c.status}</div>
                 <div className="text-xs text-gray-500">{c.subject || "Customer support"}</div>
               </button>
             ))}
-            {conversations.length === 0 && <p className="text-sm text-gray-500">No conversations yet.</p>}
+            {!conversations.some(c => !channelFilter || c.channel === channelFilter) && <p className="text-sm text-gray-500">No conversations yet.</p>}
           </div>
         </aside>
 
@@ -154,7 +249,10 @@ export default function Home() {
           {selected ? (
             <>
               <div className="border-b pb-3 mb-3">
-                <h2 className="font-bold">{selected.customer.name}</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-bold">{selected.customer.name}</h2>
+                  <button className="btn secondary" disabled={loading} onClick={changeStatus}>{selected.conversation.status === "closed" ? "Reopen" : "Close conversation"}</button>
+                </div>
                 <p className="text-sm text-gray-500">
                   {selected.customer.email || "No email"} · LTV ₹{selected.customer.lifetime_value.toLocaleString()}
                 </p>
@@ -162,26 +260,34 @@ export default function Home() {
               <div className="flex-1 space-y-3 overflow-auto">
                 {selected.messages.map(m => (
                   <div key={m.id} className={`p-3 rounded-xl max-w-[85%] ${m.sender_type === "customer" ? "bg-gray-100" : "bg-indigo-50 ml-auto"}`}>
-                    <div className="text-xs font-bold mb-1">{m.sender_type.toUpperCase()}</div>
+                    <div className="text-xs font-bold mb-1">{m.sender_type.replaceAll("_", " ").toUpperCase()}</div>
                     <div>{m.text}</div>
                   </div>
                 ))}
               </div>
-
+              <form className="mt-4 space-y-2" onSubmit={saveNote}>
+                <textarea aria-label="Internal note" placeholder="Add an internal note" required rows={2} maxLength={4000} value={note} onChange={event => setNote(event.target.value)} />
+                <button className="btn secondary" disabled={loading}>Save note</button>
+              </form>
             </>
           ) : (
-            <div className="m-auto text-center text-gray-500">
-              <div className="text-5xl mb-3">◎</div>
-              <p>Select a conversation to view the unified timeline.</p>
-            </div>
+            <h2 className="font-bold text-lg">New conversation</h2>
           )}
-          <div className="mt-4">
-            <textarea rows={3} placeholder="Send a customer message to test NEXA..." value={message} onChange={e => setMessage(e.target.value)} />
-            <div className="flex gap-2 mt-2">
-              <button className="btn" disabled={loading} onClick={sendMessage}>{loading ? "Processing..." : "Send & Analyze"}</button>
-              <button className="btn secondary" onClick={() => setMessage("")}>Clear</button>
-            </div>
-          </div>
+          {selected?.conversation.status !== "closed" && <form className="mt-4 space-y-2" onSubmit={sendMessage}>
+            {!selected && <div className="grid gap-2 sm:grid-cols-2">
+              <label>Customer ID<input required maxLength={120} value={customerId} onChange={event => setCustomerId(event.target.value)} /></label>
+              <label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label>
+              <label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} /></label>
+              <label>Phone<input type="tel" maxLength={40} value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} /></label>
+              <label>Channel<select className="block w-full" value={channel} onChange={event => setChannel(event.target.value)}>
+                {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select></label>
+              <label>Subject<input maxLength={255} value={subject} onChange={event => setSubject(event.target.value)} /></label>
+            </div>}
+            <label className="block">Customer message<textarea required rows={3} placeholder={channel === "voice" ? "Paste a voice transcript" : "Paste or enter an inbound message"} value={message} onChange={e => setMessage(e.target.value)} /></label>
+            <p className="text-sm text-gray-500">Manual intake. Draft responses stay in the inbox.</p>
+            <button className="btn" disabled={loading}>{loading ? "Processing…" : "Send & Analyze"}</button>
+          </form>}
         </section>
 
         <aside className="space-y-4">
@@ -212,6 +318,11 @@ export default function Home() {
             ) : <p className="text-sm text-gray-500">Select a conversation.</p>}
           </div>
 
+          {selected?.insight?.sources.length ? <div className="card">
+            <h2 className="font-bold mb-3">Policy sources</h2>
+            <ul className="list-disc pl-5 text-sm">{selected.insight.sources.map(source =>
+              <li key={source.id}>{String(source.metadata.title ?? source.id).replaceAll("-", " ")}</li>)}</ul>
+          </div> : null}
           <div className="card">
             <h2 className="font-bold mb-3">Safety</h2>
             <div className="text-sm space-y-2">
@@ -223,7 +334,7 @@ export default function Home() {
             </div>
           </div>
         </aside>
-      </section>
+      </section>}
     </main>
   );
 }

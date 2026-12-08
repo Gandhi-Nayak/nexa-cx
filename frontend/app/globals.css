@@ -61,3 +61,10 @@ textarea, input {
 textarea:focus, input:focus {
   border-color: #98a2b3;
 }
+
+.data-table { width: 100%; border-collapse: collapse; text-align: left; }
+.data-table th, .data-table td { padding: .75rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.data-table th { font-size: .8rem; color: #475569; }
+.data-table td { font-size: .875rem; }
+select { background: white; border: 1px solid #cbd5e1; border-radius: .5rem; padding: .5rem; }
+button:disabled { opacity: .6; cursor: wait; }

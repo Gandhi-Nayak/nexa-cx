@@ -11,6 +11,7 @@ from .models import User, Customer, Conversation, Message, AIInsight
 from .schemas import LoginRequest, TokenResponse, MessageIn, ConversationDetail, ConversationOut, CustomerOut, MessageOut, InsightOut
 from .security import verify_password, create_token, current_user
 from .services import process_message
+from .workspace import router as workspace_router
 
 
 MESSAGES_TOTAL = Counter("nexa_messages_total", "Processed inbound customer messages")
@@ -23,6 +24,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="NEXA CX API", version="1.0.0", lifespan=lifespan)
+
+app.include_router(workspace_router)
 
 app.add_middleware(
     CORSMiddleware,
