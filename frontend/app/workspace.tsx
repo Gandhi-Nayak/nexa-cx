@@ -195,8 +195,8 @@ export function Workspace({ section, request, isAdmin, openConversation }: {
     </div></>;
   }
 
-  return <section className="card"><div className="mb-4 flex justify-between items-center">
-    <h2 className="text-xl font-bold">{SECTIONS[section]}</h2>
+  return <section className="card"><div className="mb-4 flex justify-end items-center">
+
     <button className="btn secondary" onClick={() => setVersion(value => value + 1)}>Refresh</button>
   </div>{actionError && <p className="text-red-700" role="alert">{actionError}</p>}{content}</section>;
 }
@@ -239,7 +239,6 @@ export function Account({ account, request, onPasswordChanged }: {
   }
 
   return <section className="card max-w-xl">
-    <h2 className="text-xl font-bold mb-1">Account</h2>
     {account && <p className="text-sm text-gray-600 mb-5">{account.name} · {account.email}</p>}
     <form onSubmit={save} className="space-y-3">
       <h3 className="font-semibold">Change password</h3>

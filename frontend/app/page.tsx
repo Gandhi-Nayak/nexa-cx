@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Account, CHANNELS, SECTIONS, Workspace, type Section } from "./workspace";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
@@ -51,6 +51,11 @@ export default function Home() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "open" | "closed">("all");
+  const [search, setSearch] = useState("");
+  const [composer, setComposer] = useState<"message" | "note">("message");
+  const [copyResult, setCopyResult] = useState("");
+  const timelineEnd = useRef<HTMLDivElement>(null);
   const [channel, setChannel] = useState("webchat");
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
@@ -92,6 +97,9 @@ export default function Home() {
     await run(async () => {
       const res = await request<{ access_token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
       const profile = await request<{name: string; email: string; role: string}>("/auth/me", undefined, res.access_token);
+      startNew();
+      setConversations([]);
+      setSection("inbox");
       setAccount(profile);
       setNotice("");
       setPassword("");
@@ -107,11 +115,15 @@ export default function Home() {
     setSection("inbox");
     startNew();
     setChannelFilter("");
+    setStatusFilter("all");
+    setSearch("");
     setError("");
   }
 
   function startNew() {
     setSelected(null);
+    setComposer("message");
+    setCopyResult("");
     setCustomerId("");
     setCustomerName("");
     setCustomerEmail("");
@@ -125,6 +137,8 @@ export default function Home() {
   async function loadDetail(id: number) {
     const data = await request<Detail>(`/conversations/${id}`);
     setSelected(data);
+    setComposer(data.conversation.status === "closed" ? "note" : "message");
+    setCopyResult("");
     setNote("");
     setCustomerId(data.customer.external_id);
     setCustomerName(data.customer.name);
@@ -133,6 +147,13 @@ export default function Home() {
     setChannel(data.conversation.channel);
     setSubject(data.conversation.subject ?? "");
     setSection("inbox");
+  }
+
+  async function openThread(id: number) {
+    await run(async () => {
+      await loadDetail(id);
+      if (selected?.conversation.id !== id) setMessage("");
+    });
   }
 
   useEffect(() => {
@@ -182,174 +203,203 @@ export default function Home() {
     await run(async () => {
       await request(`/conversations/${id}/notes`, { method: "POST", body: JSON.stringify({ text: note.trim() }) });
       await loadDetail(id);
+      setComposer("note");
       setConversations(await request<Conversation[]>("/conversations"));
     });
   }
 
+  useEffect(() => {
+    const node = timelineEnd.current;
+    if (node?.parentElement) node.parentElement.scrollTop = node.parentElement.scrollHeight;
+  }, [selected, section]);
+
+  const channelName = (value: string) => CHANNELS[value as keyof typeof CHANNELS] ?? value;
+  const matching = conversations.filter(row => {
+    const term = search.trim().toLowerCase().replace(/^#(?=\d)/, "");
+    return (!channelFilter || row.channel === channelFilter)
+      && (statusFilter === "all" || row.status === statusFilter)
+      && [row.subject ?? "Customer support", String(row.id), channelName(row.channel)].some(value => value.toLowerCase().includes(term));
+  });
+
+  async function copyDraft(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyResult("Draft copied.");
+    } catch {
+      setCopyResult("Clipboard unavailable. Select the draft text to copy it.");
+    }
+  }
+
   if (!token) {
     return (
-      <main className="min-h-screen flex items-center justify-center p-6">
-        <form className="card w-full max-w-md" onSubmit={login}>
-          <h1 className="text-3xl font-bold mb-2">NEXA CX</h1>
-          <p className="text-gray-500 mb-6">AI Customer Experience Operating System</p>
-          <label htmlFor="login-email" className="text-sm font-semibold">Email</label>
-          <input id="login-email" type="email" autoComplete="username" required className="mb-3 mt-1" value={email} onChange={e => setEmail(e.target.value)} />
-          <label htmlFor="login-password" className="text-sm font-semibold">Password</label>
-          <input id="login-password" autoComplete="current-password" required className="mb-4 mt-1" type="password" value={password} onChange={e => setPassword(e.target.value)} />
-          <button className="btn w-full" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</button>
-          {notice && <p className="text-green-800 mt-3" role="status">{notice}</p>}
-          {error && <p className="text-red-700 mt-3" role="alert">{error}</p>}
-        </form>
+      <main className="login-layout">
+        <section className="login-brand" aria-label="NEXA CX">
+          <div className="brand"><span className="brand-mark" aria-hidden="true">N</span> NEXA CX</div>
+          <div className="login-headline">
+            <p>Customer support</p>
+            <h1>Every conversation in one place.</h1>
+            <p>Review customer messages, find the right policy, and decide what to do next.</p>
+          </div>
+        </section>
+        <section className="login-panel">
+          <form className="login-form" onSubmit={login}>
+            <h2>Sign in</h2>
+            <p className="muted">Use your NEXA CX account to open your workspace.</p>
+            <label htmlFor="login-email">Email</label>
+            <input id="login-email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
+            <label htmlFor="login-password">Password</label>
+            <input id="login-password" autoComplete="current-password" required type="password" value={password} onChange={e => setPassword(e.target.value)} />
+            <button className="btn" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</button>
+            {notice && <p className="notice" role="status">{notice}</p>}
+            {error && <p className="error-banner" role="alert">{error}</p>}
+          </form>
+        </section>
       </main>
     );
   }
 
+  const insight = selected?.insight;
+  const closed = selected?.conversation.status === "closed";
+  const profileInitial = account?.name.trim().charAt(0).toUpperCase() || "N";
+
   return (
-    <main className="min-h-screen p-5">
-      <header className="flex items-center justify-between mb-5">
-        <div>
-          <h1 className="text-2xl font-bold">NEXA CX</h1>
-          <p className="text-sm text-gray-500">Unified AI customer journey workspace</p>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark" aria-hidden="true">N</span> NEXA CX</div>
+        <nav aria-label="Workspace" className="sidebar-nav">
+          {(Object.keys(SECTIONS) as Section[]).filter(item => item !== "audit" || account?.role === "admin").map(item =>
+            <button key={item} aria-pressed={section === item}
+              onClick={() => { setSection(item); setError(""); }}>{SECTIONS[item]}</button>)}
+        </nav>
+        <div className="sidebar-account">
+          <span className="avatar" aria-hidden="true">{profileInitial}</span>
+          <div><strong>{account?.name}</strong><span>{account?.role}</span></div>
+          <button onClick={signOut} disabled={loading}>Sign out</button>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="badge">{account?.name}</span>
-          <button className="btn secondary" onClick={signOut} disabled={loading}>Sign out</button>
-        </div>
-      </header>
+      </aside>
 
-      <nav aria-label="Workspace" className="flex flex-wrap gap-2 mb-4">
-        {(Object.keys(SECTIONS) as Section[]).filter(item => item !== "audit" || account?.role === "admin").map(item =>
-          <button key={item} className={`btn ${section === item ? "" : "secondary"}`} aria-pressed={section === item}
-            onClick={() => { setSection(item); setError(""); }}>{SECTIONS[item]}</button>)}
-      </nav>
-      {error && <p className="text-red-700 mb-3" role="alert">{error}</p>}
-      {section === "account" ? <Account account={account} request={request} onPasswordChanged={() => {
-        signOut();
-        setNotice("Password updated. Sign in with your new password.");
-      }} /> : section !== "inbox" ? <Workspace key={section} section={section} request={request}
-        isAdmin={account?.role === "admin"} openConversation={id => void run(() => loadDetail(id))} /> :
-      <section className="grid grid-cols-1 xl:grid-cols-[250px_1fr_360px] gap-4">
-        <aside className="card">
-          <h2 className="font-bold mb-4">Conversations</h2>
-          <button className="btn w-full mb-3" onClick={startNew} disabled={loading}>New conversation</button>
-          <select className="w-full mb-3" aria-label="Filter by channel" value={channelFilter} onChange={event => setChannelFilter(event.target.value)}>
-            <option value="">All channels</option>
-            {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <div className="space-y-2">
-            {conversations.filter(c => !channelFilter || c.channel === channelFilter).map(c => (
-              <button
-                key={c.id}
-                onClick={() => void run(() => loadDetail(c.id))} disabled={loading}
-                className="w-full text-left p-3 rounded-lg border hover:bg-gray-50"
-              >
-                <div className="font-semibold">#{c.id} · {CHANNELS[c.channel as keyof typeof CHANNELS] ?? c.channel} · {c.status}</div>
-                <div className="text-xs text-gray-500">{c.subject || "Customer support"}</div>
-              </button>
-            ))}
-            {!conversations.some(c => !channelFilter || c.channel === channelFilter) && <p className="text-sm text-gray-500">No conversations yet.</p>}
+      <main className="workspace-main">
+        <header className="workspace-heading">
+          <div><h1>{SECTIONS[section]}</h1>
+            {section === "inbox" && <p className="muted">Review messages and draft responses across channels.</p>}
           </div>
-        </aside>
-
-        <section className="card min-h-[650px] flex flex-col">
-          {selected ? (
-            <>
-              <div className="border-b pb-3 mb-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-bold">{selected.customer.name}</h2>
-                  <button className="btn secondary" disabled={loading} onClick={changeStatus}>{selected.conversation.status === "closed" ? "Reopen" : "Close conversation"}</button>
-                </div>
-                <p className="text-sm text-gray-500">
-                  {selected.customer.email || "No email"} · LTV ₹{selected.customer.lifetime_value.toLocaleString()}
-                </p>
-              </div>
-              <div className="flex-1 space-y-3 overflow-auto">
-                {selected.messages.map(m => (
-                  <div key={m.id} className={`p-3 rounded-xl max-w-[85%] ${m.sender_type === "customer" ? "bg-gray-100" : "bg-indigo-50 ml-auto"}`}>
-                    <div className="text-xs font-bold mb-1">{m.sender_type.replaceAll("_", " ").toUpperCase()}</div>
-                    <div>{m.text}</div>
-                  </div>
-                ))}
-              </div>
-              <form className="mt-4 space-y-2" onSubmit={saveNote}>
-                <textarea aria-label="Internal note" placeholder="Add an internal note" required rows={2} maxLength={4000} value={note} onChange={event => setNote(event.target.value)} />
-                <button className="btn secondary" disabled={loading}>Save note</button>
-              </form>
-            </>
-          ) : (
-            <h2 className="font-bold text-lg">New conversation</h2>
-          )}
-          {selected?.conversation.status !== "closed" && <form className="mt-4 space-y-2" onSubmit={sendMessage}>
-            {!selected && <div className="grid gap-2 sm:grid-cols-2">
-              <label>Customer ID<input required maxLength={120} value={customerId} onChange={event => setCustomerId(event.target.value)} /></label>
-              <label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label>
-              <label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} /></label>
-              <label>Phone<input type="tel" maxLength={40} value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} /></label>
-              <label>Channel<select className="block w-full" value={channel} onChange={event => setChannel(event.target.value)}>
-                {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select></label>
-              <label>Subject<input maxLength={255} value={subject} onChange={event => setSubject(event.target.value)} /></label>
-            </div>}
-            <label className="block">Customer message<textarea required rows={3} placeholder={channel === "voice" ? "Paste a voice transcript" : "Paste or enter an inbound message"} value={message} onChange={e => setMessage(e.target.value)} /></label>
-            <p className="text-sm text-gray-500">Manual intake. Draft responses stay in the inbox.</p>
-            <button className="btn" disabled={loading}>{loading ? "Processing…" : "Send & Analyze"}</button>
-          </form>}
-        </section>
-
-        <aside className="space-y-4">
-          <div className="card">
-            <h2 className="font-bold mb-4">AI Insights</h2>
-            {selected?.insight ? (
-              <div className="space-y-3">
-                <Metric label="Intent" value={selected.insight.intent} />
-                <Metric label="Sentiment" value={selected.insight.sentiment} />
-                <Metric label="Emotion" value={selected.insight.emotion} />
-                <Metric label="Urgency" value={`${selected.insight.urgency_score}/100`} />
-                <Metric label="Churn risk" value={`${selected.insight.churn_risk}%`} />
-                <Metric label="Confidence" value={`${Math.round(selected.insight.confidence * 100)}%`} />
-              </div>
-            ) : <p className="text-sm text-gray-500">No AI insight yet.</p>}
-          </div>
-
-          <div className="card">
-            <h2 className="font-bold mb-3">Next Best Action</h2>
-            {selected?.insight ? (
-              <>
-                <ul className="list-disc pl-5 text-sm space-y-2">
-                  {selected.insight.next_best_action.actions.map(a => <li key={a}>{a}</li>)}
-                </ul>
-                <div className="mt-4 badge">{selected.insight.next_best_action.mode}</div>
-                <p className="text-xs text-gray-500 mt-3">{selected.insight.next_best_action.reason}</p>
-              </>
-            ) : <p className="text-sm text-gray-500">Select a conversation.</p>}
-          </div>
-
-          {selected?.insight?.sources.length ? <div className="card">
-            <h2 className="font-bold mb-3">Policy sources</h2>
-            <ul className="list-disc pl-5 text-sm">{selected.insight.sources.map(source =>
-              <li key={source.id}>{String(source.metadata.title ?? source.id).replaceAll("-", " ")}</li>)}</ul>
-          </div> : null}
-          <div className="card">
-            <h2 className="font-bold mb-3">Safety</h2>
-            <div className="text-sm space-y-2">
-              <p>✓ PII masking</p>
-              <p>✓ Confidence gate</p>
-              <p>✓ Policy-controlled actions</p>
-              <p>✓ Human escalation path</p>
-              <p>✓ Audit event generated</p>
+          {section === "inbox" && <button className="btn" onClick={startNew} disabled={loading}>+ New conversation</button>}
+        </header>
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        {section === "account" ? <Account account={account} request={request} onPasswordChanged={() => {
+          signOut();
+          setNotice("Password updated. Sign in with your new password.");
+        }} /> : section !== "inbox" ? <Workspace key={section} section={section} request={request}
+          isAdmin={account?.role === "admin"} openConversation={id => void openThread(id)} /> :
+        <div className="inbox-layout">
+          <section className="card queue">
+            <h2>Conversations <span className="count">{conversations.length}</span></h2>
+            <input type="search" aria-label="Search conversations" placeholder="Search subject or ID" value={search} onChange={event => setSearch(event.target.value)} />
+            <div className="queue-filters">
+              {(["all", "open", "closed"] as const).map(status => <button key={status} aria-pressed={statusFilter === status}
+                onClick={() => setStatusFilter(status)}>{status}</button>)}
             </div>
-          </div>
-        </aside>
-      </section>}
-    </main>
+            <select aria-label="Filter by channel" value={channelFilter} onChange={event => setChannelFilter(event.target.value)}>
+              <option value="">All channels</option>
+              {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <div className="queue-list">
+              {matching.map(row => <button key={row.id} className="conversation-button"
+                aria-pressed={selected?.conversation.id === row.id} disabled={loading} onClick={() => void openThread(row.id)}>
+                <span className="conversation-subject">{row.subject || "Customer support"}</span>
+                <span className="conversation-meta">#{row.id} · {channelName(row.channel)}
+                  <span className={`state-pill ${row.status === "closed" ? "closed" : ""}`}>{row.status}</span>
+                </span>
+              </button>)}
+              {!matching.length && <p className="empty-copy">{conversations.length ? "No conversations match your filters." : "No conversations yet."}</p>}
+            </div>
+          </section>
+
+          <section className="card thread">
+            {selected ? <>
+              <header className="thread-heading">
+                <div>
+                  <p className="thread-channel">{channelName(selected.conversation.channel)} · #{selected.conversation.id}</p>
+                  <h2>{selected.conversation.subject || selected.customer.name}</h2>
+                  <p className="muted">{selected.conversation.subject ? selected.customer.name : selected.customer.email || selected.customer.external_id}</p>
+                </div>
+                <button className="btn secondary" disabled={loading} onClick={changeStatus}>{closed ? "Reopen" : "Close conversation"}</button>
+              </header>
+              <div className="timeline">
+                {selected.messages.map(entry => <article key={entry.id} className={`message ${entry.sender_type}`}>
+                  <div className="message-heading"><strong>{entry.sender_type === "ai" ? "AI draft" : entry.sender_type === "agent_note" ? "Internal note" : selected.customer.name}</strong>
+                    {entry.sender_type === "ai" && <button className="copy-button" onClick={() => void copyDraft(entry.text)}>Copy draft</button>}
+                  </div>
+                  <p>{entry.text}</p>
+                </article>)}
+                <div ref={timelineEnd} />
+              </div>
+              <p className="copy-result" role="status">{copyResult}</p>
+              <div className="composer-tabs" aria-label="Compose">
+                {!closed && <button aria-pressed={composer === "message"} onClick={() => setComposer("message")}>Customer message</button>}
+                <button aria-pressed={composer === "note"} onClick={() => setComposer("note")}>Internal note</button>
+              </div>
+            </> : <header className="thread-heading"><div><h2>New conversation</h2><p className="muted">Enter a customer message to start a thread.</p></div></header>}
+
+            {selected && composer === "note" ? <form className="composer" onSubmit={saveNote}>
+              <label>Internal note<textarea placeholder="Add a note for your team" required rows={3} maxLength={4000} value={note} onChange={event => setNote(event.target.value)} /></label>
+              <button className="btn" disabled={loading}>Save note</button>
+            </form> : !closed && <form className="composer" onSubmit={sendMessage}>
+              {!selected && <div className="intake-fields">
+                <label>Customer ID<input required maxLength={120} value={customerId} onChange={event => setCustomerId(event.target.value)} /></label>
+                <label>Customer name<input required maxLength={120} value={customerName} onChange={event => setCustomerName(event.target.value)} /></label>
+                <label>Email<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} /></label>
+                <label>Phone<input type="tel" maxLength={40} value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} /></label>
+                <label>Channel<select aria-label="Channel" value={channel} onChange={event => setChannel(event.target.value)}>
+                  {Object.entries(CHANNELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select></label>
+                <label>Subject<input maxLength={255} value={subject} onChange={event => setSubject(event.target.value)} /></label>
+              </div>}
+              <label>Customer message<textarea required rows={3} placeholder={channel === "voice" ? "Paste a voice transcript" : "Paste or enter an inbound message"} value={message} onChange={event => setMessage(event.target.value)} /></label>
+              <div className="composer-actions">
+                <p className="muted">Draft replies stay in the inbox.</p>
+                <button className="btn" disabled={loading}>{loading ? "Processing…" : "Send & Analyze"}</button>
+              </div>
+            </form>}
+          </section>
+
+          <aside className="context-panel">
+            <section className="card">
+              <h2>AI insights</h2>
+              {insight ? <>
+                <Metric label="Intent" value={insight.intent.replaceAll("_", " ")} />
+                <Metric label="Sentiment" value={insight.sentiment} />
+                <Metric label="Emotion" value={insight.emotion} />
+                <Metric label="Urgency" value={`${insight.urgency_score}/100`} />
+                <Metric label="Churn risk" value={`${insight.churn_risk}%`} />
+                <Metric label="Confidence" value={`${Math.round(insight.confidence * 100)}%`} />
+              </> : <p className="empty-copy">Open a conversation or analyze a message to see its insights.</p>}
+            </section>
+            {insight && <section className="card">
+              <h2>Next best action</h2>
+              <span className="badge action-badge">{insight.next_best_action.mode.replaceAll("_", " ")}</span>
+              <ul className="context-list">{insight.next_best_action.actions.map(action => <li key={action}>{action}</li>)}</ul>
+              <p className="empty-copy">{insight.next_best_action.reason}</p>
+            </section>}
+            {insight?.sources.length ? <section className="card">
+              <h2>Policy sources</h2>
+              <ul className="context-list">{insight.sources.map(source =>
+                <li key={source.id}>{String(source.metadata.title ?? source.id).replaceAll("-", " ")}</li>)}</ul>
+            </section> : null}
+            {selected && <section className="card">
+              <h2>Customer details</h2>
+              <Metric label="Customer ID" value={selected.customer.external_id} />
+              {selected.customer.email && <Metric label="Email" value={selected.customer.email} />}
+              {selected.customer.phone && <Metric label="Phone" value={selected.customer.phone} />}
+              <Metric label="Lifetime value" value={`₹${selected.customer.lifetime_value.toLocaleString()}`} />
+            </section>}
+          </aside>
+        </div>}
+      </main>
+    </div>
   );
 }
 
-function Metric({label, value}: {label: string, value: string}) {
-  return (
-    <div className="flex justify-between gap-3 border-b pb-2">
-      <span className="text-sm text-gray-500">{label}</span>
-      <span className="text-sm font-bold text-right">{value}</span>
-    </div>
-  );
+function Metric({ label, value }: { label: string; value: string }) {
+  return <div className="metric"><span>{label}</span><strong>{value}</strong></div>;
 }
